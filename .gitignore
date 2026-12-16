@@ -1,0 +1,17 @@
+.gradle/
+build/
+run/
+**/run/
+out/
+bin/
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+*.class
+weave-report.txt
+.cursor/*
+!.cursor/rules/
+!.cursor/rules/**

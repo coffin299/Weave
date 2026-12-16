@@ -1,0 +1,73 @@
+# v* タグが付いたときにテストと MOD をビルドし、GitHub Release へ JAR を載せる。
+# 画面の「Draft a new release」で新しいタグを作った場合は、既にある Release に JAR を追加する。
+name: リリース
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: ソースを取得する
+        uses: actions/checkout@v6
+
+      - name: Java 21 を用意する
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Gradle を用意する
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: タグから版を決める
+        id: version
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "タグは v1.2.3 の形にしてください: ${tag}" >&2
+            exit 1
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+      - name: テストと MOD をビルドする
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :weave-tests:test :weave-neoforge:build --stacktrace -Pmod_version="${{ steps.version.outputs.version }}"
+
+      - name: Release を公開する
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          jar="weave-neoforge/build/libs/weave-${VERSION}.jar"
+          if [[ ! -f "${jar}" ]]; then
+            echo "成果物が見つかりません: ${jar}" >&2
+            ls -la weave-neoforge/build/libs >&2 || true
+            exit 1
+          fi
+          notes="Minecraft 1.21.1 / NeoForge 21.1.268 向けの weave-${VERSION}.jar です。mods フォルダへ置いてください。リージョンと工業グラフは既定で無効です。"
+          # 画面からタグを作ると Release が先に存在する。タイトルと説明は画面の入力を残す。
+          for _ in 1 2 3 4 5; do
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              gh release upload "${TAG}" "${jar}" --clobber
+              exit 0
+            fi
+            sleep 2
+          done
+          args=(release create "${TAG}" "${jar}" --title "Weave ${VERSION}" --notes "${notes}")
+          if [[ "${VERSION}" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"
