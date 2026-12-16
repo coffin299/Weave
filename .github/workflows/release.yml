@@ -1,11 +1,17 @@
-# v* タグが付いたときにテストと MOD をビルドし、GitHub Release へ JAR を載せる。
-# 画面の「Draft a new release」で新しいタグを作った場合は、既にある Release に JAR を追加する。
+# v* タグ、または Actions の「Run workflow」でテストと MOD をビルドし、GitHub Release へ JAR を載せる。
+# 手動実行ではタグ欄に v0.1.0 のように入力する。未作成のタグは、選んだブランチのコミットに付く。
 name: リリース
 
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "リリースするタグ（例: v0.1.0）"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -16,6 +22,8 @@ jobs:
     steps:
       - name: ソースを取得する
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Java 21 を用意する
         uses: actions/setup-java@v5
@@ -28,15 +36,32 @@ jobs:
 
       - name: タグから版を決める
         id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            tag="${INPUT_TAG}"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+          tag="${tag//[[:space:]]/}"
+          if [[ "${tag}" != v* ]]; then
+            tag="v${tag}"
+          fi
           version="${tag#v}"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
             echo "タグは v1.2.3 の形にしてください: ${tag}" >&2
             exit 1
           fi
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]] && git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            git checkout --detach "refs/tags/${tag}"
+            echo "既存のタグ ${tag} をビルドします"
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            echo "タグ ${tag} は未作成です。選択中のコミットへ付けます: $(git rev-parse --short HEAD)"
+          fi
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
 
       - name: テストと MOD をビルドする
         run: |
@@ -48,7 +73,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
           jar="weave-neoforge/build/libs/weave-${VERSION}.jar"
@@ -58,7 +83,7 @@ jobs:
             exit 1
           fi
           notes="Minecraft 1.21.1 / NeoForge 21.1.268 向けの weave-${VERSION}.jar です。mods フォルダへ置いてください。リージョンと工業グラフは既定で無効です。"
-          # 画面からタグを作ると Release が先に存在する。タイトルと説明は画面の入力を残す。
+          # 画面から先に Release を作っている場合は、タイトルと説明を残して JAR だけ追加する。
           for _ in 1 2 3 4 5; do
             if gh release view "${TAG}" >/dev/null 2>&1; then
               gh release upload "${TAG}" "${jar}" --clobber
@@ -67,6 +92,11 @@ jobs:
             sleep 2
           done
           args=(release create "${TAG}" "${jar}" --title "Weave ${VERSION}" --notes "${notes}")
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            :
+          else
+            args+=(--target "$(git rev-parse HEAD)")
+          fi
           if [[ "${VERSION}" == *-* ]]; then
             args+=(--prerelease)
           fi

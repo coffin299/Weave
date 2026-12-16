@@ -22,7 +22,7 @@
 | Dedicated Server起動 | 完了 | `Done (5.379s)` と初期化ログ。確認後にプロセスを止めた |
 | ストレステスト | 未実施 | `docs/development/stress.md` |
 | サーバーベンチマーク | 未実施 | MSPTの数値はなし |
-| GitHub Release | 実装中 | Releases 画面で `v*` タグを作るとテストとビルドを行い、その Release に JAR を追加する。実行は未実施 |
+| GitHub Release | 実装中 | Actions の Run workflow にタグを入れて実行する。`v*` の push でも同じ。実行は未実施 |
 
 ## 実行結果
 
